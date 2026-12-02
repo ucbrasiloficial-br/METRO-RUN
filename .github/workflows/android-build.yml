@@ -1,3 +1,4 @@
+
 name: METRO RUN - Android APK
 
 on:
@@ -12,36 +13,37 @@ permissions:
 
 jobs:
   build:
-    name: Compilar METRO RUN para Android
+    name: Compilar METRO RUN
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Baixar o repositório
-      - name: Baixar projeto
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      # 2. Preparar Java
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      # 3. Instalar ferramentas básicas
       - name: Instalar ferramentas
         shell: bash
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y unzip wget zip
+          sudo apt-get install -y unzip zip wget
 
-      # 4. Configurar Android SDK e aceitar licenças
       - name: Configurar Android SDK
         shell: bash
         run: |
           set -e
 
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK nao encontrado: $SDK_ROOT"
+            exit 1
+          fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -50,24 +52,21 @@ jobs:
             -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERRO: sdkmanager não encontrado."
+            echo "sdkmanager nao encontrado."
             exit 1
           fi
 
-          echo "Usando: $SDKMANAGER"
-
-          set +o pipefail
+          echo "Aceitando licencas Android..."
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
-            set -o pipefail
 
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-          echo "Android SDK configurado."
+          test -f "$SDK_ROOT/platform-tools/adb"
+          echo "Android SDK pronto."
 
-      # 5. Baixar Godot 4.3
       - name: Instalar Godot 4.3
         shell: bash
         run: |
@@ -85,14 +84,13 @@ jobs:
 
           echo "$HOME/godot" >> "$GITHUB_PATH"
 
-      # 6. Baixar os templates oficiais de exportação
-      - name: Instalar templates Android do Godot
+      - name: Instalar templates oficiais Godot 4.3
         shell: bash
         run: |
           set -e
 
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/godot-templates"
+          cd "$RUNNER_TEMP/godot-templates"
 
           wget -q \
             https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
@@ -100,13 +98,14 @@ jobs:
 
           unzip -oq templates.tpz
 
-          cp -a templates/. \
-            "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$TEMPLATE_DIR"
+          cp -a templates/. "$TEMPLATE_DIR/"
 
-          echo "Templates instalados."
+          test -f "$TEMPLATE_DIR/android_debug.apk"
+          echo "Templates Android instalados."
 
-      # 7. Localizar projeto ou extrair ZIP automaticamente
-      - name: Preparar projeto METRO RUN
+      - name: Localizar projeto ou extrair ZIP
         shell: bash
         run: |
           set -e
@@ -116,15 +115,12 @@ jobs:
           if [ ! -f "$PROJECT_DIR/project.godot" ]; then
             ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
               -type f -iname '*.zip' \
-              -not -path '*/.git/*' \
-              | head -n 1)"
+              -not -path '*/.git/*' | head -n 1)"
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERRO: não encontrei project.godot nem arquivo ZIP."
+              echo "Nenhum project.godot ou ZIP encontrado."
               exit 1
             fi
-
-            echo "Extraindo: $ZIP_FILE"
 
             mkdir -p "$RUNNER_TEMP/metro-run"
             unzip -oq "$ZIP_FILE" -d "$RUNNER_TEMP/metro-run"
@@ -133,7 +129,7 @@ jobs:
               -type f -name project.godot | head -n 1)"
 
             if [ -z "$PROJECT_FILE" ]; then
-              echo "ERRO: o ZIP não contém project.godot."
+              echo "O ZIP nao contem project.godot."
               exit 1
             fi
 
@@ -141,16 +137,14 @@ jobs:
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Projeto localizado em: $PROJECT_DIR"
+          echo "Projeto: $PROJECT_DIR"
 
-      # 8. Criar configuração Android se ainda não existir
-      - name: Preparar preset Android
+      - name: Criar preset Android
         shell: bash
         run: |
           set -e
 
-          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
+          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
           [preset.0]
 
           name="Android"
@@ -162,6 +156,10 @@ jobs:
           include_filter=""
           exclude_filter=""
           export_path="build/METRO-RUN.apk"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
 
           [preset.0.options]
 
@@ -171,31 +169,20 @@ jobs:
           gradle_build/export_format=0
           gradle_build/min_sdk=23
           gradle_build/target_sdk=34
-
           architectures/armeabi-v7a=false
           architectures/arm64-v8a=true
           architectures/x86=false
           architectures/x86_64=false
-
           package/unique_name="com.metrorun.game"
           package/name="METRO RUN"
           package/signed=true
           version/code=1
           version/name="1.0"
-
-          keystore/debug=""
-          keystore/debug_user="androiddebugkey"
-          keystore/debug_password="android"
-          keystore/release=""
-          keystore/release_user=""
-          keystore/release_password=""
           EOF
-          fi
 
           mkdir -p "$PROJECT_DIR/build"
 
-      # 9. Criar chave de assinatura de desenvolvimento
-      - name: Criar chave Android de desenvolvimento
+      - name: Criar assinatura de desenvolvimento
         shell: bash
         run: |
           set -e
@@ -214,66 +201,72 @@ jobs:
               -validity 10000
           fi
 
-          # Configurar a chave no preset Android
-          sed -i \
-            "s|keystore/debug=\"\"|keystore/debug=\"$HOME/.android/debug.keystore\"|" \
-            "$PROJECT_DIR/export_presets.cfg"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
 
-      # 10. Configurar caminhos do SDK e Java para o Godot
-      - name: Configurar caminhos do Godot
+      - name: Configurar ambiente Godot
         shell: bash
         run: |
           set -e
 
-          mkdir -p "$HOME/.config/godot"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
 
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
+          echo "Java:"
+          java -version
 
-          [resource]
-          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          EOF
+          echo "Android SDK:"
+          ls "$ANDROID_HOME/platform-tools"
 
-          echo "Java: $JAVA_HOME"
-          echo "Android SDK: $ANDROID_SDK_ROOT"
-
-      # 11. Importar recursos do projeto
       - name: Importar projeto Godot
         shell: bash
         run: |
           set -e
 
-          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" \
-            --headless \
+          GODOT="$HOME/godot/Godot_v4.3-stable_linux.x86_64"
+
+          "$GODOT" --headless \
             --editor \
             --path "$PROJECT_DIR" \
             --import
 
-      # 12. Exportar APK
-      - name: Compilar APK Android
+      - name: Validar projeto
         shell: bash
         run: |
           set -e
 
+          GODOT="$HOME/godot/Godot_v4.3-stable_linux.x86_64"
+
+          "$GODOT" --headless \
+            --editor \
+            --path "$PROJECT_DIR" \
+            --quit
+
+      - name: Exportar APK Android
+        shell: bash
+        run: |
+          set -e
+
+          GODOT="$HOME/godot/Godot_v4.3-stable_linux.x86_64"
+
           mkdir -p "$PROJECT_DIR/build"
 
-          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" \
-            --headless \
+          "$GODOT" --headless \
             --path "$PROJECT_DIR" \
             --export-debug \
             "Android" \
             "$PROJECT_DIR/build/METRO-RUN.apk"
 
           if [ ! -s "$PROJECT_DIR/build/METRO-RUN.apk" ]; then
-            echo "ERRO: o APK não foi gerado."
+            echo "APK nao foi gerado."
             exit 1
           fi
 
-          echo "APK gerado com sucesso."
+          echo "APK METRO RUN criado!"
 
-      # 13. Publicar APK para download
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: METRO-RUN-ANDROID
