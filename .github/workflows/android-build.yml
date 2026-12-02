@@ -332,10 +332,41 @@ jobs:
           path: "**/build/export-log.txt"
           if-no-files-found: ignore
 
-      - name: Publicar APK
+      
+      - name: Localizar e publicar APK
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Procurando APK gerado..."
+
+          APK="$(find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" \
+            -type f -iname '*.apk' \
+            -not -path '*/.git/*' \
+            -print -quit || true)"
+
+          if [ -z "$APK" ]; then
+            echo "ERRO: nenhum APK foi encontrado."
+            echo "Arquivos existentes:"
+            find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" \
+              -maxdepth 6 -type f \
+              | head -200
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/entrega"
+          cp "$APK" "$GITHUB_WORKSPACE/entrega/METRO-RUN.apk"
+
+          echo "APK encontrado: $APK"
+          ls -lh "$GITHUB_WORKSPACE/entrega/METRO-RUN.apk"
+
+      - name: Disponibilizar METRO RUN APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: METRO-RUN-APK
-          path: "**/build/METRO-RUN.apk"
+          path: entrega/METRO-RUN.apk
           if-no-files-found: error
           retention-days: 14
+          
