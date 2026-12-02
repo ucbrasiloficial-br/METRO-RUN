@@ -56,7 +56,9 @@ jobs:
 
           echo "Usando: $SDKMANAGER"
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+            set -o pipefail
 
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
