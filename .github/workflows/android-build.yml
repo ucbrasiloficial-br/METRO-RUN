@@ -1,12 +1,10 @@
 
-name: METRO RUN - Extrair ZIP e Gerar APK
+name: METRO RUN - Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -19,28 +17,29 @@ jobs:
       image: barichello/godot-ci:4.3
 
     steps:
-      - name: Baixar repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Instalar unzip
+        shell: sh
         run: |
-          set -e
+          set -eu
           apt-get update
           apt-get install -y unzip
 
-      - name: Extrair ZIP automaticamente na raiz
-        shell: bash
+      - name: Extrair ZIP na raiz
+        shell: sh
         run: |
-          set -euo pipefail
+          set -eu
 
           ZIP="METRO-RUN-projeto-inicial.zip"
 
           if [ ! -f "$ZIP" ]; then
-            ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+            ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1 || true)
           fi
 
-          if [ -z "${ZIP:-}" ] || [ ! -f "$ZIP" ]; then
-            echo "ERRO: Nenhum ZIP encontrado na raiz."
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "ERRO: ZIP nao encontrado."
             exit 1
           fi
 
@@ -50,56 +49,57 @@ jobs:
           unzip -oq "$ZIP" -d /tmp/metro-extracted
 
           PROJECT_FILE=$(find /tmp/metro-extracted \
-            -type f -name "project.godot" | head -n 1)
+            -type f -name project.godot | head -n 1 || true)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERRO: project.godot não encontrado."
+            echo "ERRO: project.godot nao encontrado."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
 
-          echo "Projeto localizado em: $PROJECT_DIR"
-
           cp -a "$PROJECT_DIR"/. .
 
           test -f project.godot
+          echo "Projeto extraido com sucesso!"
 
-          echo "Projeto extraído com sucesso na raiz!"
-
-      - name: Preparar projeto
+      - name: Verificar Godot
+        shell: sh
         run: |
-          set -euo pipefail
-          mkdir -p build
+          set -eu
           godot --version
+          mkdir -p build
 
-      - name: Validar projeto Godot
+      - name: Validar projeto
+        shell: sh
         run: |
-          set -euo pipefail
+          set -eu
           godot --headless --editor --path . --quit
 
-      - name: Verificar configuracao Android
+      - name: Verificar preset Android
+        shell: sh
         run: |
-          set -euo pipefail
+          set -eu
           test -f project.godot
           test -f export_presets.cfg
           grep -q 'name="Android"' export_presets.cfg
 
-      - name: Gerar APK Android
+      - name: Compilar APK
+        shell: sh
         run: |
-          set -euo pipefail
-
+          set -eu
           godot --headless --path . \
             --export-debug "Android" \
             build/METRO-RUN.apk
 
       - name: Verificar APK
+        shell: sh
         run: |
-          set -euo pipefail
+          set -eu
           test -s build/METRO-RUN.apk
           ls -lh build/METRO-RUN.apk
 
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: METRO-RUN-ANDROID-APK
