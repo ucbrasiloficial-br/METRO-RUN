@@ -1,0 +1,137 @@
+
+name: METRO RUN - Extrair ZIP e Gerar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Extrair projeto e compilar Android
+    runs-on: ubuntu-latest
+
+    container:
+      image: barichello/godot-ci:4.3
+
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Localizar e extrair ZIP na raiz
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import os
+          import shutil
+          import zipfile
+          from pathlib import Path
+
+          root = Path.cwd()
+          expected = root / "METRO-RUN-projeto-inicial.zip"
+
+          if expected.exists():
+              archive = expected
+          else:
+              zips = [
+                  p for p in root.glob("*.zip")
+                  if p.is_file()
+              ]
+              if len(zips) != 1:
+                  raise SystemExit(
+                      "Coloque METRO-RUN-projeto-inicial.zip "
+                      "na raiz do repositório. "
+                      f"ZIPs encontrados: {len(zips)}"
+                  )
+              archive = zips[0]
+
+          temp = root / "_zip_extracted"
+          if temp.exists():
+              shutil.rmtree(temp)
+          temp.mkdir()
+
+          print(f"ZIP selecionado: {archive.name}")
+
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  target = (temp / item.filename).resolve()
+                  if not target.is_relative_to(temp.resolve()):
+                      raise SystemExit("ZIP contém caminho inválido.")
+              z.extractall(temp)
+
+          projects = list(temp.rglob("project.godot"))
+
+          if not projects:
+              raise SystemExit("project.godot não encontrado no ZIP.")
+
+          project_file = min(
+              projects,
+              key=lambda p: len(p.parts)
+          )
+          project_dir = project_file.parent
+
+          print(f"Projeto encontrado: {project_dir}")
+
+          for item in project_dir.iterdir():
+              destination = root / item.name
+
+              if item.is_dir():
+                  shutil.copytree(
+                      item,
+                      destination,
+                      dirs_exist_ok=True
+                  )
+              else:
+                  shutil.copy2(item, destination)
+
+          shutil.rmtree(temp)
+
+          if not (root / "project.godot").exists():
+              raise SystemExit("Falha ao extrair projeto para a raiz.")
+
+          print("Projeto extraído diretamente para a raiz!")
+          PY
+
+      - name: Preparar ambiente
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --version
+
+      - name: Importar e validar projeto
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path . --quit
+
+      - name: Verificar preset Android
+        run: |
+          test -f project.godot
+          test -f export_presets.cfg
+          grep -q 'name="Android"' export_presets.cfg
+
+      - name: Gerar APK
+        run: |
+          set -euo pipefail
+          godot --headless --path . \
+            --export-debug "Android" \
+            build/METRO-RUN.apk
+
+      - name: Verificar APK
+        run: |
+          test -s build/METRO-RUN.apk
+          ls -lh build/METRO-RUN.apk
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: METRO-RUN-ANDROID-APK
+          path: build/METRO-RUN.apk
+          if-no-files-found: error
+          retention-days: 14
