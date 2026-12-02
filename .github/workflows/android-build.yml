@@ -139,6 +139,7 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Projeto: $PROJECT_DIR"
 
+      
       - name: Criar preset Android
         shell: bash
         run: |
@@ -167,12 +168,6 @@ jobs:
           custom_template/release=""
           gradle_build/use_gradle_build=false
           gradle_build/export_format=0
-          gradle_build/min_sdk=23
-          gradle_build/target_sdk=34
-          architectures/armeabi-v7a=false
-          architectures/arm64-v8a=true
-          architectures/x86=false
-          architectures/x86_64=false
           package/unique_name="com.metrorun.game"
           package/name="METRO RUN"
           package/signed=true
@@ -181,6 +176,7 @@ jobs:
           EOF
 
           mkdir -p "$PROJECT_DIR/build"
+
 
       - name: Criar assinatura de desenvolvimento
         shell: bash
