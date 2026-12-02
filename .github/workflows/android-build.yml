@@ -1,5 +1,4 @@
-
-name: METRO RUN - Android APK
+name: METRO RUN - Extrair ZIP e Gerar APK
 
 on:
   workflow_dispatch:
@@ -12,90 +11,82 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
-    container:
-      image: barichello/godot-ci:4.3
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Instalar unzip
-        shell: sh
-        run: |
-          set -eu
-          apt-get update
-          apt-get install -y unzip
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Extrair ZIP na raiz
-        shell: sh
-        run: |
-          set -eu
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
+      - name: Instalar componentes Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Instalar Godot 4.3 e templates oficiais
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="4.3-stable"
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}/Godot_v4.3-stable_linux.x86_64.zip" -O /tmp/godot.zip
+          unzip -oq /tmp/godot.zip -d /tmp/godot-bin
+          sudo install -m 0755 /tmp/godot-bin/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}/Godot_v4.3-stable_export_templates.tpz" -O /tmp/templates.tpz
+          unzip -oq /tmp/templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          godot --version
+
+      - name: Extrair ZIP para a raiz
+        shell: bash
+        run: |
+          set -euo pipefail
           ZIP="METRO-RUN-projeto-inicial.zip"
-
-          if [ ! -f "$ZIP" ]; then
-            ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1 || true)
-          fi
-
-          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
-            echo "ERRO: ZIP nao encontrado."
-            exit 1
-          fi
-
-          echo "ZIP selecionado: $ZIP"
-
+          if [ ! -f "$ZIP" ]; then ZIP="$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1 || true)"; fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then echo 'ZIP não encontrado na raiz'; exit 1; fi
           mkdir -p /tmp/metro-extracted
           unzip -oq "$ZIP" -d /tmp/metro-extracted
-
-          PROJECT_FILE=$(find /tmp/metro-extracted \
-            -type f -name project.godot | head -n 1 || true)
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERRO: project.godot nao encontrado."
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
+          PROJECT_FILE="$(find /tmp/metro-extracted -type f -name project.godot | head -n 1 || true)"
+          if [ -z "$PROJECT_FILE" ]; then echo 'project.godot não encontrado'; exit 1; fi
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           cp -a "$PROJECT_DIR"/. .
-
           test -f project.godot
-          echo "Projeto extraido com sucesso!"
 
-      - name: Verificar Godot
-        shell: sh
+      - name: Preparar assinatura e configurações do editor
+        shell: bash
         run: |
-          set -eu
-          godot --version
-          mkdir -p build
+          set -euo pipefail
+          mkdir -p build "$HOME/.android" "$HOME/.config/godot"
+          keytool -genkeypair -noprompt -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
 
       - name: Validar projeto
-        shell: sh
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           godot --headless --editor --path . --quit
 
-      - name: Verificar preset Android
-        shell: sh
+      - name: Exportar APK Android
+        shell: bash
         run: |
-          set -eu
-          test -f project.godot
-          test -f export_presets.cfg
-          grep -q 'name="Android"' export_presets.cfg
-
-      - name: Compilar APK
-        shell: sh
-        run: |
-          set -eu
-          godot --headless --path . \
-            --export-debug "Android" \
-            build/METRO-RUN.apk
-
-      - name: Verificar APK
-        shell: sh
-        run: |
-          set -eu
+          set -euo pipefail
+          godot --headless --path . --export-debug "Android" build/METRO-RUN.apk
           test -s build/METRO-RUN.apk
           ls -lh build/METRO-RUN.apk
 
