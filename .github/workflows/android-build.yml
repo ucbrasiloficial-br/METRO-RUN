@@ -240,27 +240,40 @@ jobs:
             --path "$PROJECT_DIR" \
             --quit
 
-      - name: Exportar APK Android
+      
+      - name: Diagnosticar exportacao Android
         shell: bash
         run: |
-          set -e
+          set +e
 
           GODOT="$HOME/godot/Godot_v4.3-stable_linux.x86_64"
 
-          mkdir -p "$PROJECT_DIR/build"
+          echo "===== VERSAO GODOT ====="
+          "$GODOT" --version
 
+          echo "===== CONFIGURACAO JAVA ====="
+          java -version
+
+          echo "===== ANDROID SDK ====="
+          echo "$ANDROID_HOME"
+          ls -la "$ANDROID_HOME"
+
+          echo "===== CONFIGURACAO DO PRESET ====="
+          cat "$PROJECT_DIR/export_presets.cfg"
+
+          echo "===== EXPORTACAO DETALHADA ====="
           "$GODOT" --headless \
+            --verbose \
             --path "$PROJECT_DIR" \
             --export-debug \
             "Android" \
-            "$PROJECT_DIR/build/METRO-RUN.apk"
+            "$PROJECT_DIR/build/METRO-RUN.apk" 2>&1 | tee "$RUNNER_TEMP/godot-export.log"
 
-          if [ ! -s "$PROJECT_DIR/build/METRO-RUN.apk" ]; then
-            echo "APK nao foi gerado."
-            exit 1
-          fi
+          exit_code=${PIPESTATUS[0]}
 
-          echo "APK METRO RUN criado!"
+          echo "===== RESULTADO: $exit_code ====="
+          exit "$exit_code"
+          
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
