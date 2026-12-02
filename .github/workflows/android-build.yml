@@ -13,118 +13,89 @@ permissions:
 
 jobs:
   build:
-    name: Extrair projeto e compilar Android
     runs-on: ubuntu-latest
 
     container:
       image: barichello/godot-ci:4.3
 
     steps:
-      - name: Baixar repositório
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Localizar e extrair ZIP na raiz
+      - name: Instalar unzip
+        run: |
+          set -e
+          apt-get update
+          apt-get install -y unzip
+
+      - name: Extrair ZIP automaticamente na raiz
         shell: bash
         run: |
           set -euo pipefail
 
-          python3 - <<'PY'
-          import os
-          import shutil
-          import zipfile
-          from pathlib import Path
+          ZIP="METRO-RUN-projeto-inicial.zip"
 
-          root = Path.cwd()
-          expected = root / "METRO-RUN-projeto-inicial.zip"
+          if [ ! -f "$ZIP" ]; then
+            ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+          fi
 
-          if expected.exists():
-              archive = expected
-          else:
-              zips = [
-                  p for p in root.glob("*.zip")
-                  if p.is_file()
-              ]
-              if len(zips) != 1:
-                  raise SystemExit(
-                      "Coloque METRO-RUN-projeto-inicial.zip "
-                      "na raiz do repositório. "
-                      f"ZIPs encontrados: {len(zips)}"
-                  )
-              archive = zips[0]
+          if [ -z "${ZIP:-}" ] || [ ! -f "$ZIP" ]; then
+            echo "ERRO: Nenhum ZIP encontrado na raiz."
+            exit 1
+          fi
 
-          temp = root / "_zip_extracted"
-          if temp.exists():
-              shutil.rmtree(temp)
-          temp.mkdir()
+          echo "ZIP selecionado: $ZIP"
 
-          print(f"ZIP selecionado: {archive.name}")
+          mkdir -p /tmp/metro-extracted
+          unzip -oq "$ZIP" -d /tmp/metro-extracted
 
-          with zipfile.ZipFile(archive) as z:
-              for item in z.infolist():
-                  target = (temp / item.filename).resolve()
-                  if not target.is_relative_to(temp.resolve()):
-                      raise SystemExit("ZIP contém caminho inválido.")
-              z.extractall(temp)
+          PROJECT_FILE=$(find /tmp/metro-extracted \
+            -type f -name "project.godot" | head -n 1)
 
-          projects = list(temp.rglob("project.godot"))
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERRO: project.godot não encontrado."
+            exit 1
+          fi
 
-          if not projects:
-              raise SystemExit("project.godot não encontrado no ZIP.")
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
 
-          project_file = min(
-              projects,
-              key=lambda p: len(p.parts)
-          )
-          project_dir = project_file.parent
+          echo "Projeto localizado em: $PROJECT_DIR"
 
-          print(f"Projeto encontrado: {project_dir}")
+          cp -a "$PROJECT_DIR"/. .
 
-          for item in project_dir.iterdir():
-              destination = root / item.name
+          test -f project.godot
 
-              if item.is_dir():
-                  shutil.copytree(
-                      item,
-                      destination,
-                      dirs_exist_ok=True
-                  )
-              else:
-                  shutil.copy2(item, destination)
+          echo "Projeto extraído com sucesso na raiz!"
 
-          shutil.rmtree(temp)
-
-          if not (root / "project.godot").exists():
-              raise SystemExit("Falha ao extrair projeto para a raiz.")
-
-          print("Projeto extraído diretamente para a raiz!")
-          PY
-
-      - name: Preparar ambiente
+      - name: Preparar projeto
         run: |
           set -euo pipefail
           mkdir -p build
           godot --version
 
-      - name: Importar e validar projeto
+      - name: Validar projeto Godot
         run: |
           set -euo pipefail
           godot --headless --editor --path . --quit
 
-      - name: Verificar preset Android
+      - name: Verificar configuracao Android
         run: |
+          set -euo pipefail
           test -f project.godot
           test -f export_presets.cfg
           grep -q 'name="Android"' export_presets.cfg
 
-      - name: Gerar APK
+      - name: Gerar APK Android
         run: |
           set -euo pipefail
+
           godot --headless --path . \
             --export-debug "Android" \
             build/METRO-RUN.apk
 
       - name: Verificar APK
         run: |
+          set -euo pipefail
           test -s build/METRO-RUN.apk
           ls -lh build/METRO-RUN.apk
 
@@ -135,4 +106,3 @@ jobs:
           path: build/METRO-RUN.apk
           if-no-files-found: error
           retention-days: 14
-          
