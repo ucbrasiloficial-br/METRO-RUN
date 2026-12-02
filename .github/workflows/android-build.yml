@@ -232,25 +232,54 @@ jobs:
             --path "$PROJECT_DIR" \
             --quit
 
-      - name: Exportar APK Android
+      
+      - name: Diagnosticar e exportar APK Android
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+
+          echo "===== DIAGNOSTICO JAVA ====="
+          echo "JAVA_HOME=$JAVA_HOME"
+          java -version
+          test -x "$JAVA_HOME/bin/java" || {
+            echo "ERRO: Java nao encontrado no JAVA_HOME."
+            exit 1
+          }
+
+          echo "===== DIAGNOSTICO ANDROID SDK ====="
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          test -x "$ANDROID_SDK_ROOT/platform-tools/adb" || {
+            echo "ERRO: adb nao encontrado."
+            exit 1
+          }
+
+          echo "===== DIAGNOSTICO GODOT ====="
+          "$GODOT_BIN" --version
+          echo "PROJECT_DIR=$PROJECT_DIR"
 
           mkdir -p "$PROJECT_DIR/build"
 
+          echo "===== EXPORTACAO DETALHADA ====="
           "$GODOT_BIN" \
             --headless \
+            --verbose \
             --path "$PROJECT_DIR" \
             --export-debug "Android" \
-            "$PROJECT_DIR/build/METRO-RUN.apk"
+            "$PROJECT_DIR/build/METRO-RUN.apk" \
+            2>&1 | tee "$PROJECT_DIR/build/export-log.txt"
 
-          if [ ! -s "$PROJECT_DIR/build/METRO-RUN.apk" ]; then
-            echo "ERRO: o APK nao foi gerado."
+          test -s "$PROJECT_DIR/build/METRO-RUN.apk" || {
+            echo "ERRO: APK nao foi gerado."
             exit 1
-          fi
+          }
 
-          ls -lh "$PROJECT_DIR/build/METRO-RUN.apk"
+      - name: Salvar diagnostico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: METRO-RUN-DIAGNOSTICO
+          path: "**/build/export-log.txt"
+          if-no-files-found: ignore
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
