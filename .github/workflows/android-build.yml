@@ -1,372 +1,118 @@
-
-name: METRO RUN - Android APK
+name: METRO RUN - Extrair ZIP e Gerar APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build METRO RUN APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
     steps:
-      - name: Baixar repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Instalar ferramentas
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar componentes Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses
+          LICENSE_STATUS=$?
+          set -o pipefail
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "Falha ao aceitar licencas do Android SDK"
+            exit "$LICENSE_STATUS"
+          fi
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Instalar Godot 4.3 e templates oficiais
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="4.3-stable"
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}/Godot_v4.3-stable_linux.x86_64.zip" -O /tmp/godot.zip
+          unzip -oq /tmp/godot.zip -d /tmp/godot-bin
+          sudo install -m 0755 /tmp/godot-bin/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}/Godot_v4.3-stable_export_templates.tpz" -O /tmp/templates.tpz
+          unzip -oq /tmp/templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          godot --version
+
+      - name: Extrair ZIP para a raiz
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="METRO-RUN-projeto-inicial.zip"
+          if [ ! -f "$ZIP" ]; then ZIP="$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1 || true)"; fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then echo 'ZIP não encontrado na raiz'; exit 1; fi
+          mkdir -p /tmp/metro-extracted
+          unzip -oq "$ZIP" -d /tmp/metro-extracted
+          PROJECT_FILE="$(find /tmp/metro-extracted -type f -name project.godot | head -n 1 || true)"
+          if [ -z "$PROJECT_FILE" ]; then echo 'project.godot não encontrado'; exit 1; fi
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          cp -a "$PROJECT_DIR"/. .
+          test -f project.godot
+
+      - name: Gerar personagem 3D rigado e animado com Blender
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y unzip zip wget
+          sudo apt-get install -y blender
+          mkdir -p assets/generated
+          blender --background --python tools/generate_runner.py
+          test -s assets/generated/metro_runner.glb
+          ls -lh assets/generated/metro_runner.glb
 
-      - name: Configurar Android SDK
+      - name: Preparar assinatura e configurações do editor
         shell: bash
         run: |
           set -euo pipefail
-
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERRO: sdkmanager nao encontrado no Android SDK."
-            exit 1
-          fi
-
-          echo "SDK encontrado: $SDKMANAGER"
-
-          # O sdkmanager e o ultimo comando do pipeline.
-          # Assim, o SIGPIPE do yes nao derruba o workflow.
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
-          LICENSE_STATUS=$?
-          set -o pipefail
-
-          if [ "$LICENSE_STATUS" -ne 0 ]; then
-            echo "ERRO: nao foi possivel aceitar as licencas Android."
-            exit "$LICENSE_STATUS"
-          fi
-
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "cmdline-tools;latest" \
-            "ndk;23.2.8568313" \
-            "cmake;3.10.2.4988404"
-
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-
-      - name: Baixar Godot 4.3
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$HOME/godot"
-          wget -q \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip" \
-            -O "$HOME/godot/godot.zip"
-
-          unzip -oq "$HOME/godot/godot.zip" -d "$HOME/godot"
-          GODOT="$(find "$HOME/godot" -maxdepth 1 -type f -name 'Godot*' | head -n 1)"
-
-          if [ -z "$GODOT" ]; then
-            echo "ERRO: executavel do Godot nao encontrado."
-            exit 1
-          fi
-
-          chmod +x "$GODOT"
-          echo "GODOT_BIN=$GODOT" >> "$GITHUB_ENV"
-          "$GODOT" --version
-
-      - name: Instalar templates Android do Godot
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$HOME/godot-templates"
-          wget -q \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz" \
-            -O "$HOME/godot-templates/templates.tpz"
-
-          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
-          mkdir -p "$TEMPLATE_DIR"
-          unzip -oq "$HOME/godot-templates/templates.tpz" -d "$HOME/godot-templates/extracted"
-
-          cp "$HOME/godot-templates/extracted/templates/"* "$TEMPLATE_DIR/" 2>/dev/null || true
-
-          if [ ! -f "$TEMPLATE_DIR/android_debug.apk" ]; then
-            echo "ERRO: template android_debug.apk nao foi instalado."
-            find "$HOME/godot-templates/extracted" -maxdepth 3 -type f
-            exit 1
-          fi
-
-          printf "4.3.stable\n" > "$TEMPLATE_DIR/version.txt"
-
-      - name: Localizar ou extrair projeto
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PROJECT_FILE="$(find . -name project.godot -not -path './.git/*' -not -path './.github/*' -print -quit || true)"
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Projeto nao encontrado na raiz. Procurando ZIP..."
-
-            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
-
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERRO: nao encontrei project.godot nem arquivo ZIP."
-              exit 1
-            fi
-
-            mkdir -p "$RUNNER_TEMP/metro-extracted"
-            unzip -oq "$ZIP_FILE" -d "$RUNNER_TEMP/metro-extracted"
-
-            PROJECT_FILE="$(find "$RUNNER_TEMP/metro-extracted" -name project.godot -print -quit || true)"
-          fi
-
-          if [ -z "$PROJECT_FILE" ] || [ ! -f "$PROJECT_FILE" ]; then
-            echo "ERRO: o ZIP nao contem um projeto Godot valido."
-            exit 1
-          fi
-
-          PROJECT_DIR="$(cd "$(dirname "$PROJECT_FILE")" && pwd)"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Projeto encontrado em: $PROJECT_DIR"
-
-      - name: Configurar assinatura e preset Android
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$HOME/.android"
-          mkdir -p "$HOME/.config/godot"
-          mkdir -p "$PROJECT_DIR/build"
-
-          KEYSTORE="$HOME/.android/debug.keystore"
-
-          if [ ! -f "$KEYSTORE" ]; then
-            keytool -genkeypair \
-              -v \
-              -keystore "$KEYSTORE" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$KEYSTORE" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
-
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          mkdir -p build "$HOME/.android" "$HOME/.config/godot"
+          keytool -genkeypair -noprompt -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
-
           [resource]
           export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
           export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/debug_keystore = "$KEYSTORE"
-          EOF
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
 
-          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
-          [preset.0]
-
-          name="Android"
-          platform="Android"
-          runnable=true
-          dedicated_server=false
-          custom_features=""
-          export_filter="all_resources"
-          include_filter=""
-          exclude_filter=""
-          export_path="build/METRO-RUN.apk"
-          encryption_include_filters=""
-          encryption_exclude_filters=""
-          encrypt_pck=false
-          encrypt_directory=false
-
-          [preset.0.options]
-
-          custom_template/debug=""
-          custom_template/release=""
-          gradle_build/use_gradle_build=false
-          gradle_build/export_format=0
-          package/unique_name="com.metrorun.game"
-          package/name="METRO RUN"
-          package/signed=true
-          version/code=1
-          version/name="1.0"
-          architectures/armeabi-v7a=false
-          architectures/arm64-v8a=true
-          EOF
-      
-      - name: Corrigir configuracao de texturas Android
+      - name: Validar projeto
         shell: bash
         run: |
           set -euo pipefail
+          godot --headless --editor --path . --quit
 
-          python3 - "$PROJECT_DIR/project.godot" <<'PY'
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          lines = path.read_text(encoding="utf-8").splitlines()
-
-          section = "[rendering]"
-          setting = "textures/vram_compression/import_etc2_astc"
-          found_section = False
-          updated = False
-          result = []
-          i = 0
-
-          while i < len(lines):
-              line = lines[i]
-
-              if line.strip() == section:
-                  found_section = True
-                  result.append(line)
-                  i += 1
-                  while i < len(lines) and not lines[i].strip().startswith("["):
-                      if lines[i].strip().startswith(setting + "="):
-                          result.append(setting + "=true")
-                          updated = True
-                      else:
-                          result.append(lines[i])
-                      i += 1
-
-                  if not updated:
-                      result.append(setting + "=true")
-                      updated = True
-                  continue
-
-              result.append(line)
-              i += 1
-
-          if not found_section:
-              result.extend(["", section, setting + "=true"])
-
-          path.write_text("\n".join(result) + "\n", encoding="utf-8")
-          print("Configuracao ETC2/ASTC ativada.")
-          PY
-
-          grep -n "import_etc2_astc" "$PROJECT_DIR/project.godot"
-
-      - name: Importar e validar projeto
+      - name: Exportar APK Android
         shell: bash
         run: |
           set -euo pipefail
+          godot --headless --path . --export-debug "Android" build/METRO-RUN.apk
+          test -s build/METRO-RUN.apk
+          ls -lh build/METRO-RUN.apk
 
-          "$GODOT_BIN" \
-            --headless \
-            --editor \
-            --path "$PROJECT_DIR" \
-            --quit
-
-      
-      - name: Diagnosticar e exportar APK Android
-        shell: bash
-        run: |
-          set -uo pipefail
-
-          echo "===== DIAGNOSTICO JAVA ====="
-          echo "JAVA_HOME=$JAVA_HOME"
-          java -version
-          test -x "$JAVA_HOME/bin/java" || {
-            echo "ERRO: Java nao encontrado no JAVA_HOME."
-            exit 1
-          }
-
-          echo "===== DIAGNOSTICO ANDROID SDK ====="
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          test -x "$ANDROID_SDK_ROOT/platform-tools/adb" || {
-            echo "ERRO: adb nao encontrado."
-            exit 1
-          }
-
-          echo "===== DIAGNOSTICO GODOT ====="
-          "$GODOT_BIN" --version
-          echo "PROJECT_DIR=$PROJECT_DIR"
-
-          mkdir -p "$PROJECT_DIR/build"
-
-          echo "===== EXPORTACAO DETALHADA ====="
-          "$GODOT_BIN" \
-            --headless \
-            --verbose \
-            --path "$PROJECT_DIR" \
-            --export-debug "Android" \
-            "$PROJECT_DIR/build/METRO-RUN.apk" \
-            2>&1 | tee "$PROJECT_DIR/build/export-log.txt"
-
-          test -s "$PROJECT_DIR/build/METRO-RUN.apk" || {
-            echo "ERRO: APK nao foi gerado."
-            exit 1
-          }
-
-      - name: Salvar diagnostico
-        if: always()
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: METRO-RUN-DIAGNOSTICO
-          path: "**/build/export-log.txt"
-          if-no-files-found: ignore
-
-      
-      - name: Localizar e publicar APK
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Procurando APK gerado..."
-
-          APK="$(find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" \
-            -type f -iname '*.apk' \
-            -not -path '*/.git/*' \
-            -print -quit || true)"
-
-          if [ -z "$APK" ]; then
-            echo "ERRO: nenhum APK foi encontrado."
-            echo "Arquivos existentes:"
-            find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" \
-              -maxdepth 6 -type f \
-              | head -200
-            exit 1
-          fi
-
-          mkdir -p "$GITHUB_WORKSPACE/entrega"
-          cp "$APK" "$GITHUB_WORKSPACE/entrega/METRO-RUN.apk"
-
-          echo "APK encontrado: $APK"
-          ls -lh "$GITHUB_WORKSPACE/entrega/METRO-RUN.apk"
-
-      - name: Disponibilizar METRO RUN APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: METRO-RUN-APK
-          path: entrega/METRO-RUN.apk
+          name: METRO-RUN-ANDROID-APK
+          path: build/METRO-RUN.apk
           if-no-files-found: error
           retention-days: 14
           
